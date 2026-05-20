@@ -1,0 +1,22 @@
+name = "bask-marketplace"
+main = "src/index.ts"
+compatibility_date = "2024-03-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+POLYGON_RPC_URL = "https://polygon-amoy.g.alchemy.com/v2/REPLACE_ME"
+MARKETPLACE_CONTRACT = ""
+POWER_TOKEN_CONTRACT = ""
+REGISTRY_CONTRACT = ""
+
+[[d1_databases]]
+binding = "DB"
+database_name = "bask-marketplace"
+database_id = ""
+
+[[r2_buckets]]
+binding = "ORDER_ARCHIVE"
+bucket_name = "bask-order-archive"
+
+[triggers]
+crons = ["0 * * * *"]  # hourly: expire stale orders, update TWAP
