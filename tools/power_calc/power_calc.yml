@@ -1,0 +1,25 @@
+# Default Bask Power Calculator configuration
+# Override any of these values via CLI flags or a site-specific YAML
+
+mcs_chargers: 0
+rapid_chargers: 0
+l2_chargers: 0
+dc_racks: 0
+
+# Energy design parameters
+autonomy_days: 5
+dod: 0.80
+sun_hours: 4.8
+recharge_days: 5
+inverter_eff: 0.96
+
+# Utilization overrides (null = use tier defaults: MCS=0.35, Rapid=0.25, L2=0.15, DC=0.85)
+mcs_utilization: null
+rapid_utilization: null
+l2_utilization: null
+dc_utilization: null
+
+# Financial parameters
+margin: 0.30
+land_cost_total: 0.0
+land_lease_years: 25

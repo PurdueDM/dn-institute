@@ -1,0 +1,22 @@
+# Reference Micro Node — 3 MCS + 5 Rapid + 10 L2 + 2 DC racks
+# Minimum viable Bask Node for lower-traffic locations or Phase 1 pilots
+
+mcs_chargers: 3
+rapid_chargers: 5
+l2_chargers: 10
+dc_racks: 2
+
+sun_hours: 5.0
+autonomy_days: 5
+dod: 0.80
+recharge_days: 5
+inverter_eff: 0.96
+
+mcs_utilization: 0.35
+rapid_utilization: 0.25
+l2_utilization: 0.15
+dc_utilization: 0.85
+
+margin: 0.30
+land_cost_total: 0.0
+land_lease_years: 25
