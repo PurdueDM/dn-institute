@@ -10,7 +10,8 @@ packages = [
     { include = "tools/market_health_reporter" },
     { include = "tools/python_modules" },
     { include = "tools/power_calc" },
-    { include = "tools/bask_agents" }
+    { include = "tools/bask_agents" },
+    { include = "tools/bask_vault" }
 ]
 
 [tool.poetry.dependencies]
@@ -38,6 +39,10 @@ market-health-reporter = "tools.market_health_reporter.market_health_reporter:ma
 power-calc = "tools.power_calc.power_calc:main"
 bask-scout = "tools.bask_agents.scout_agent:main"
 bask-ops = "tools.bask_agents.operations_monitor:main"
+bask-fleet = "tools.bask_agents.fleet_agent:main"
+bask-sales = "tools.bask_agents.sales_agent:main"
+bask-finance = "tools.bask_agents.site_financial_model:main"
+bask-vault = "tools.bask_vault.generate_vault:main"
 
 [build-system]
 requires = ["poetry-core"]

@@ -1,106 +1,208 @@
 /**
  * Bask Smart Contract Deployment Script (Hardhat)
  *
- * Deployment order (dependency chain):
- *   1. BaskRegistry
- *   2. BaskCompliance (stub — replace with oracle before mainnet)
- *   3. BaskPowerToken (references Registry + Compliance)
- *   4. BaskTreasury (Gnosis Safe multi-sig — deploy separately via Safe UI)
- *   5. BaskRevenueShare (references PowerToken + Treasury)
- *   6. BaskMarketplace (references PowerToken + Compliance)
+ * Deploys all six contracts in dependency order:
+ *   1. BaskTreasury  (timelock — must exist before granting admin roles)
+ *   2. BaskRegistry
+ *   3. BaskCompliance
+ *   4. BaskPowerToken
+ *   5. BaskRevenueShare
+ *   6. BaskMarketplace
+ *
+ * Then wires roles and registers IND-001 as the first site.
  *
  * Usage:
- *   npx hardhat run scripts/deploy.js --network polygon_amoy
+ *   npx hardhat run scripts/deploy.js --network hardhat        (local test)
+ *   npx hardhat run scripts/deploy.js --network polygon_amoy   (testnet)
  *   npx hardhat run scripts/deploy.js --network polygon_mainnet
+ *
+ * Required env vars for non-local networks:
+ *   DEPLOYER_PRIVATE_KEY  — EOA that pays gas
+ *   GNOSIS_SAFE_ADDRESS   — 3-of-5 multisig (treasury proposer + executor)
+ *   USDC_ADDRESS          — USDC token on target network
+ *   POLYGONSCAN_API_KEY   — for contract verification
  */
 
 const { ethers, upgrades } = require("hardhat");
 
+const TIMELOCK_DELAY = 48 * 60 * 60; // 48 hours in seconds
+const PLATFORM_FEE_BPS = 250;        // 2.5%
+const REVENUE_SHARE_PCT = 30;        // 30% to token holders
+
+// Polygon mainnet USDC; Amoy testnet mock address overridden below
+const USDC = {
+  polygon_mainnet: "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+  polygon_amoy:    "0x0000000000000000000000000000000000000000", // deploy mock in test
+  hardhat:         null, // deployed below
+};
+
 async function main() {
   const [deployer] = await ethers.getSigners();
-  console.log("Deploying with account:", deployer.address);
-  console.log("Account balance:", ethers.formatEther(await deployer.provider.getBalance(deployer.address)), "POL");
+  const network = hre.network.name;
+  console.log(`\nDeploying to: ${network}`);
+  console.log(`Deployer:     ${deployer.address}`);
+  console.log(`Balance:      ${ethers.formatEther(await deployer.provider.getBalance(deployer.address))} POL\n`);
 
-  // 1. BaskRegistry
-  console.log("\n1. Deploying BaskRegistry...");
-  const BaskRegistry = await ethers.getContractFactory("BaskRegistry");
-  const registry = await upgrades.deployProxy(BaskRegistry, [deployer.address], {
-    initializer: "initialize",
-    kind: "uups",
-  });
+  // ─── 0. USDC (mock on hardhat/amoy) ──────────────────────────────────────
+  let usdcAddress = USDC[network];
+  if (!usdcAddress || usdcAddress === "0x0000000000000000000000000000000000000000") {
+    console.log("0. Deploying MockUSDC...");
+    const MockUSDC = await ethers.getContractFactory("MockERC20");
+    const mockUsdc = await MockUSDC.deploy("USD Coin", "USDC", 6);
+    await mockUsdc.waitForDeployment();
+    usdcAddress = await mockUsdc.getAddress();
+    // Mint 10M USDC to deployer for testing
+    await mockUsdc.mint(deployer.address, ethers.parseUnits("10000000", 6));
+    console.log(`   MockUSDC: ${usdcAddress}`);
+  }
+
+  // ─── 1. BaskTreasury (TimelockController) ────────────────────────────────
+  console.log("1. Deploying BaskTreasury (48h timelock)...");
+  const safeAddress = process.env.GNOSIS_SAFE_ADDRESS || deployer.address;
+  const BaskTreasury = await ethers.getContractFactory("BaskTreasury");
+  const treasury = await BaskTreasury.deploy(
+    TIMELOCK_DELAY,
+    [safeAddress],   // proposers
+    [safeAddress],   // executors
+    deployer.address // admin (renounce after setup)
+  );
+  await treasury.waitForDeployment();
+  const treasuryAddress = await treasury.getAddress();
+  console.log(`   BaskTreasury: ${treasuryAddress}`);
+
+  // ─── 2. BaskRegistry ─────────────────────────────────────────────────────
+  console.log("2. Deploying BaskRegistry...");
+  const Registry = await ethers.getContractFactory("BaskRegistry");
+  const registry = await upgrades.deployProxy(Registry, [deployer.address], { kind: "uups" });
   await registry.waitForDeployment();
   const registryAddress = await registry.getAddress();
-  console.log("   BaskRegistry:", registryAddress);
+  console.log(`   BaskRegistry: ${registryAddress}`);
 
-  // 2. Compliance oracle stub (deployer address as placeholder)
-  // In production: deploy BaskCompliance.sol with Chainlink DECO integration
-  const complianceOracleAddress = deployer.address; // REPLACE before mainnet
-  console.log("\n2. Compliance oracle (stub):", complianceOracleAddress);
-  console.log("   ⚠  Replace with BaskCompliance.sol before mainnet launch");
+  // ─── 3. BaskCompliance ───────────────────────────────────────────────────
+  console.log("3. Deploying BaskCompliance...");
+  const Compliance = await ethers.getContractFactory("BaskCompliance");
+  const compliance = await upgrades.deployProxy(Compliance, [deployer.address], { kind: "uups" });
+  await compliance.waitForDeployment();
+  const complianceAddress = await compliance.getAddress();
+  console.log(`   BaskCompliance: ${complianceAddress}`);
 
-  // 3. BaskPowerToken
-  console.log("\n3. Deploying BaskPowerToken...");
-  const BaskPowerToken = await ethers.getContractFactory("BaskPowerToken");
+  // ─── 4. BaskPowerToken ───────────────────────────────────────────────────
+  console.log("4. Deploying BaskPowerToken...");
+  const PowerToken = await ethers.getContractFactory("BaskPowerToken");
   const powerToken = await upgrades.deployProxy(
-    BaskPowerToken,
-    [deployer.address, complianceOracleAddress, "https://api.bask.energy/token/{id}.json"],
-    { initializer: "initialize", kind: "uups" }
+    PowerToken,
+    [registryAddress, complianceAddress, deployer.address],
+    { kind: "uups" }
   );
   await powerToken.waitForDeployment();
   const tokenAddress = await powerToken.getAddress();
-  console.log("   BaskPowerToken:", tokenAddress);
+  console.log(`   BaskPowerToken: ${tokenAddress}`);
 
-  // 4. Register IND-001 as site #1
-  console.log("\n4. Registering IND-001...");
-  const tx = await registry.registerSite(
-    "IND-001 Indianapolis I-65",
-    "Whitestown, IN, USA",
-    "40.0,-86.35"
+  // ─── 5. BaskRevenueShare ─────────────────────────────────────────────────
+  console.log("5. Deploying BaskRevenueShare...");
+  const RevenueShare = await ethers.getContractFactory("BaskRevenueShare");
+  const revenueShare = await upgrades.deployProxy(
+    RevenueShare,
+    [tokenAddress, usdcAddress, REVENUE_SHARE_PCT, deployer.address],
+    { kind: "uups" }
   );
-  await tx.wait();
+  await revenueShare.waitForDeployment();
+  const revenueShareAddress = await revenueShare.getAddress();
+  console.log(`   BaskRevenueShare: ${revenueShareAddress}`);
 
-  // Configure tiers for IND-001 Phase 1 (siteId=1)
-  const siteId = 1;
-  // Tier 0 (MCS): 3 chargers × 500kW × 8760h × 0.35 util = 4,599 MWh/year capacity
-  await (await registry.configureTier(siteId, 0, 0, 4599, 3, 500)).wait();
-  // Tier 1 (Rapid DC): 5 chargers × 150kW = 1,643 MWh/year
-  await (await registry.configureTier(siteId, 1, 1, 1643, 5, 150)).wait();
-  // Tier 2 (Level 2): 10 chargers × 22kW = 240 MWh/year (in 100kWh units → 2400 units)
-  await (await registry.configureTier(siteId, 2, 2, 2400, 10, 22)).wait();
-  // Tier 3 (Data Center): 2 racks × 10kW = 876 kWh/day × 365 = 319,740 kWh/year → 319740 units
-  await (await registry.configureTier(siteId, 3, 3, 319740, 2, 10)).wait();
+  // ─── 6. BaskMarketplace ──────────────────────────────────────────────────
+  console.log("6. Deploying BaskMarketplace...");
+  const Marketplace = await ethers.getContractFactory("BaskMarketplace");
+  const marketplace = await upgrades.deployProxy(
+    Marketplace,
+    [tokenAddress, treasuryAddress, PLATFORM_FEE_BPS, deployer.address],
+    { kind: "uups" }
+  );
+  await marketplace.waitForDeployment();
+  const marketplaceAddress = await marketplace.getAddress();
+  console.log(`   BaskMarketplace: ${marketplaceAddress}`);
 
-  console.log("   IND-001 registered with 4 tiers");
+  // ─── 7. Wire roles ────────────────────────────────────────────────────────
+  console.log("\n7. Wiring roles...");
+  const MINTER_ROLE   = await powerToken.MINTER_ROLE();
+  const SETTLER_ROLE  = await powerToken.SETTLER_ROLE();
+  const UPGRADER_ROLE = await powerToken.UPGRADER_ROLE();
+  const DISTRIBUTOR_ROLE = await revenueShare.DISTRIBUTOR_ROLE();
+  const SETTLER_MARKETPLACE = await marketplace.SETTLER_ROLE();
 
-  // 5. Set max capacity on token contract
+  await (await powerToken.grantRole(SETTLER_ROLE, marketplaceAddress)).wait();
+  console.log(`   Marketplace granted SETTLER_ROLE on PowerToken`);
+
+  await (await powerToken.grantRole(UPGRADER_ROLE, treasuryAddress)).wait();
+  await (await registry.grantRole(UPGRADER_ROLE, treasuryAddress)).wait();
+  await (await compliance.grantRole(UPGRADER_ROLE, treasuryAddress)).wait();
+  await (await revenueShare.grantRole(UPGRADER_ROLE, treasuryAddress)).wait();
+  await (await marketplace.grantRole(UPGRADER_ROLE, treasuryAddress)).wait();
+  console.log(`   Treasury granted UPGRADER_ROLE on all contracts`);
+
+  // ─── 8. Register IND-001 ─────────────────────────────────────────────────
+  console.log("\n8. Registering IND-001 (I-65 Exit 130, Whitestown IN)...");
+  await (await registry.registerSite({
+    siteId:          1,
+    name:            "Bask IND-001 — I-65 Exit 130",
+    physicalAddress: "I-65 Exit 130, Whitestown, IN 46075",
+    latitude:        39941000n, // × 1e6
+    longitude:       -86362000n,
+    status:          1, // OPTION (land under option)
+    registeredAt:    0n,
+  })).wait();
+
   const vintageYear = new Date().getFullYear();
-  for (let tierId = 0; tierId < 4; tierId++) {
-    const tokenId = await powerToken.encodeTokenId(siteId, tierId, vintageYear);
-    const tierConfig = await registry.getTier(siteId, tierId);
-    await (await powerToken.setMaxCapacity(tokenId, tierConfig.maxCapacityUnits)).wait();
-    console.log(`   Token ${tokenId.toString().slice(0, 10)}... max capacity: ${tierConfig.maxCapacityUnits}`);
+  const tierConfigs = [
+    { tierId: 0, tierType: 0, maxCapacityKwh: 4599000n, issuedKwh: 0n, redeemedKwh: 0n, pricePerKwh: 5500n },
+    { tierId: 1, tierType: 1, maxCapacityKwh: 1643000n, issuedKwh: 0n, redeemedKwh: 0n, pricePerKwh: 4500n },
+    { tierId: 2, tierType: 2, maxCapacityKwh:  240000n, issuedKwh: 0n, redeemedKwh: 0n, pricePerKwh: 2800n },
+    { tierId: 3, tierType: 3, maxCapacityKwh:  319740n, issuedKwh: 0n, redeemedKwh: 0n, pricePerKwh: 8000n },
+  ];
+  for (const tc of tierConfigs) {
+    await (await registry.configureTier(1, tc)).wait();
+    const tokenId = await powerToken.encodeTokenId(1, tc.tierId, vintageYear);
+    await (await powerToken.setMaxCapacity(tokenId, tc.maxCapacityKwh)).wait();
+  }
+  console.log(`   IND-001 registered with 4 tiers (MCS, Rapid DC, Level 2, Data Center)`);
+
+  // ─── 9. Print summary ────────────────────────────────────────────────────
+  const addresses = {
+    BaskTreasury:     treasuryAddress,
+    BaskRegistry:     registryAddress,
+    BaskCompliance:   complianceAddress,
+    BaskPowerToken:   tokenAddress,
+    BaskRevenueShare: revenueShareAddress,
+    BaskMarketplace:  marketplaceAddress,
+    USDC:             usdcAddress,
+  };
+
+  console.log("\n" + "=".repeat(64));
+  console.log("DEPLOYMENT COMPLETE");
+  console.log("=".repeat(64));
+  for (const [name, addr] of Object.entries(addresses)) {
+    console.log(`${name.padEnd(20)} ${addr}`);
   }
 
-  // Summary
-  console.log("\n" + "=".repeat(60));
-  console.log("DEPLOYMENT SUMMARY");
-  console.log("=".repeat(60));
-  console.log("BaskRegistry:   ", registryAddress);
-  console.log("BaskPowerToken: ", tokenAddress);
-  console.log("Compliance:     ", complianceOracleAddress, "(STUB — replace before mainnet)");
-  console.log("\nNext steps:");
-  console.log("  1. Deploy Gnosis Safe multi-sig (3-of-5 Boutwell signatories) at safe.global");
-  console.log("  2. Deploy BaskCompliance.sol with real KYC oracle");
-  console.log("  3. Deploy BaskMarketplace.sol and grant SETTLER_ROLE on PowerToken");
-  console.log("  4. Deploy BaskRevenueShare.sol");
-  console.log("  5. Transfer DEFAULT_ADMIN_ROLE to Gnosis Safe");
-  console.log("  6. Submit for Trail of Bits / Certik audit");
-  console.log("  7. Verify contracts on Polygonscan");
+  // Write addresses to file for subsequent scripts
+  const fs = require("fs");
+  fs.writeFileSync(
+    "deployments.json",
+    JSON.stringify({ network, timestamp: Date.now(), addresses }, null, 2)
+  );
+  console.log("\nAddresses saved to deployments.json");
+
+  console.log("\nPost-deployment checklist:");
+  console.log("  □ Transfer DEFAULT_ADMIN_ROLE to treasury (after Safe setup)");
+  console.log("  □ Renounce deployer admin role");
+  console.log("  □ Set up Gnosis Safe 3-of-5 at safe.global");
+  console.log("  □ KYC: grant COMPLIANCE_ADMIN to Parallel Markets keeper");
+  console.log("  □ Grant DISTRIBUTOR_ROLE on RevenueShare to Finance Agent wallet");
+  console.log("  □ Grant MINTER_ROLE on PowerToken to Bask Capital wallet");
+  console.log("  □ Submit for external security audit before mainnet");
+  console.log("  □ Verify on Polygonscan: npx hardhat verify --network polygon_mainnet <address>");
 }
 
 main()
   .then(() => process.exit(0))
-  .catch((err) => {
-    console.error(err);
-    process.exit(1);
-  });
+  .catch((err) => { console.error(err); process.exit(1); });
