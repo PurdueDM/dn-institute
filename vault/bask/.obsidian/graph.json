@@ -1,0 +1,53 @@
+{
+  "collapse-filter": false,
+  "search": "",
+  "showTags": true,
+  "showAttachments": false,
+  "hideUnresolved": false,
+  "showOrphans": true,
+  "collapse-color-groups": false,
+  "colorGroups": [
+    {
+      "query": "tag:#adr",
+      "color": {
+        "a": 1,
+        "rgb": 14549992
+      }
+    },
+    {
+      "query": "tag:#specs",
+      "color": {
+        "a": 1,
+        "rgb": 3066993
+      }
+    },
+    {
+      "query": "tag:#regulatory",
+      "color": {
+        "a": 1,
+        "rgb": 16744320
+      }
+    },
+    {
+      "query": "tag:#land-strategy",
+      "color": {
+        "a": 1,
+        "rgb": 16724736
+      }
+    },
+    {
+      "query": "tag:#network-plan",
+      "color": {
+        "a": 1,
+        "rgb": 8388863
+      }
+    },
+    {
+      "query": "tag:#agentic-ops",
+      "color": {
+        "a": 1,
+        "rgb": 8421504
+      }
+    }
+  ]
+}

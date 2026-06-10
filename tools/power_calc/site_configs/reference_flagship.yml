@@ -1,0 +1,23 @@
+# Reference Flagship Node — 20 MCS + 20 Rapid + 40 L2 + 20 DC racks
+# Use as a template for full-build Bask Nodes
+
+mcs_chargers: 20
+rapid_chargers: 20
+l2_chargers: 40
+dc_racks: 20
+
+sun_hours: 5.0
+autonomy_days: 5
+dod: 0.80
+recharge_days: 5
+inverter_eff: 0.96
+
+# Tier utilization defaults
+mcs_utilization: 0.35
+rapid_utilization: 0.25
+l2_utilization: 0.15
+dc_utilization: 0.85
+
+margin: 0.30
+land_cost_total: 0.0
+land_lease_years: 25

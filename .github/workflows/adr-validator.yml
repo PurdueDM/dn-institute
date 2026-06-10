@@ -1,0 +1,102 @@
+name: ADR Validator
+
+on:
+  pull_request:
+    paths:
+      - "content/bask/adr/**"
+
+jobs:
+  validate-adrs:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install PyYAML
+        run: pip install pyyaml
+
+      - name: Validate ADR frontmatter
+        id: validate
+        run: |
+          python - <<'EOF'
+          import sys
+          import os
+          import yaml
+          import glob
+
+          REQUIRED_FIELDS = ["title", "date", "status", "deciders", "tags"]
+          VALID_STATUSES = {"proposed", "accepted", "deprecated", "superseded"}
+
+          errors = []
+          warnings = []
+          checked = 0
+
+          for path in sorted(glob.glob("content/bask/adr/*.md")):
+              filename = os.path.basename(path)
+              if filename == "_index.md":
+                  continue
+
+              with open(path) as f:
+                  content = f.read()
+
+              # Extract frontmatter
+              if not content.startswith("---"):
+                  errors.append(f"{filename}: Missing YAML frontmatter")
+                  continue
+
+              parts = content.split("---", 2)
+              if len(parts) < 3:
+                  errors.append(f"{filename}: Malformed frontmatter")
+                  continue
+
+              try:
+                  fm = yaml.safe_load(parts[1])
+              except yaml.YAMLError as e:
+                  errors.append(f"{filename}: YAML parse error: {e}")
+                  continue
+
+              for field in REQUIRED_FIELDS:
+                  if field not in fm or fm[field] is None:
+                      errors.append(f"{filename}: Missing required field '{field}'")
+
+              if "status" in fm and fm["status"] not in VALID_STATUSES:
+                  errors.append(f"{filename}: Invalid status '{fm['status']}' (must be one of {VALID_STATUSES})")
+
+              if "deciders" in fm and isinstance(fm["deciders"], list) and len(fm["deciders"]) == 0:
+                  warnings.append(f"{filename}: No deciders listed")
+
+              checked += 1
+
+          print(f"Checked {checked} ADR files")
+          if warnings:
+              print("Warnings:")
+              for w in warnings:
+                  print(f"  ⚠  {w}")
+          if errors:
+              print("Errors:")
+              for e in errors:
+                  print(f"  ✗  {e}")
+              sys.exit(1)
+          else:
+              print("✓ All ADRs valid")
+          EOF
+
+      - name: Post validation summary
+        if: always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const status = '${{ steps.validate.outcome }}' === 'success' ? '✅' : '❌';
+            await github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: `${status} **ADR Validation** — ${{ steps.validate.outcome }}\n\nAll ADR files in \`content/bask/adr/\` checked for required frontmatter fields (title, date, status, deciders, tags).`
+            });

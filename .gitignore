@@ -12,3 +12,9 @@
 
 # Node
 node_modules
+
+# Hardhat (tools/rwa_contracts)
+tools/rwa_contracts/artifacts/
+tools/rwa_contracts/cache/
+tools/rwa_contracts/typechain-types/
+tools/rwa_contracts/deployments.json

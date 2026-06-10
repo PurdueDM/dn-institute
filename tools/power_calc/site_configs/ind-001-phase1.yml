@@ -1,0 +1,28 @@
+# IND-001 Indianapolis I-65 Corridor — Phase 1 (Micro Node)
+# Whitestown/Lebanon, Boone County, Indiana
+# Adjacent to Pilot Travel Center at I-65 Exit 130
+
+mcs_chargers: 3
+rapid_chargers: 5
+l2_chargers: 10
+dc_racks: 2
+
+# NREL PVWatts: lat 40.05N, 20-degree tilt
+sun_hours: 4.8
+
+autonomy_days: 5
+dod: 0.80
+recharge_days: 5
+inverter_eff: 0.96
+
+# Utilization estimates (conservative for opening year)
+mcs_utilization: 0.30
+rapid_utilization: 0.22
+l2_utilization: 0.12
+dc_utilization: 0.80
+
+margin: 0.30
+
+# Land: 15 acres at ~$800K/acre (highway commercial, Boone County)
+land_cost_total: 12000000
+land_lease_years: 25

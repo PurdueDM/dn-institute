@@ -42,3 +42,18 @@ weight = 4
 name = "Synthetic Data"
 url = "/research/ai/synthetic-data"
 weight = 5
+
+[[menu.main]]
+name = "Bask Platform"
+url = "/bask/"
+weight = 6
+
+[[menu.main]]
+name = "ADRs"
+url = "/bask/adr/"
+weight = 7
+
+[params.bask]
+  version = "0.1.0"
+  tokenContract = ""
+  polygonNetwork = "amoy"
