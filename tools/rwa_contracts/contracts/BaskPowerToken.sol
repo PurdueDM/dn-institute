@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.20;
+pragma solidity ^0.8.24;
 
 import "@openzeppelin/contracts-upgradeable/token/ERC1155/ERC1155Upgradeable.sol";
+import "@openzeppelin/contracts-upgradeable/token/ERC1155/extensions/ERC1155SupplyUpgradeable.sol";
 import "@openzeppelin/contracts-upgradeable/access/AccessControlUpgradeable.sol";
 import "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 import "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
-import "./interfaces/IBaskPowerToken.sol";
+import "./interfaces/IBaskCompliance.sol";
 
 /// @title BaskPowerToken
 /// @notice ERC-1155 RWA token for Bask Node power capacity rights.
@@ -17,10 +18,13 @@ import "./interfaces/IBaskPowerToken.sol";
 ///   bits[191:0]   = reserved (zero)
 ///
 /// Tokens are fungible within a (siteId, tierId, vintageYear) tuple.
-/// Annual decay: unredeemed tokens carry forward at 0.95x per vintage year.
+/// Every mint, burn, and transfer is gated by the BaskCompliance oracle,
+/// which enforces KYC/AML, Reg D accreditation, the 12-month lock-up,
+/// and OFAC sanctions screening.
 contract BaskPowerToken is
     Initializable,
     ERC1155Upgradeable,
+    ERC1155SupplyUpgradeable,
     AccessControlUpgradeable,
     UUPSUpgradeable
 {
@@ -34,7 +38,7 @@ contract BaskPowerToken is
 
     // tokenId => total minted capacity
     mapping(uint256 => uint256) public totalMinted;
-    // tokenId => site max capacity (set by registry)
+    // tokenId => site max capacity (synced from registry by admin)
     mapping(uint256 => uint256) public maxCapacity;
     // tokenId => redemptions to date
     mapping(uint256 => uint256) public totalRedeemed;
@@ -54,6 +58,7 @@ contract BaskPowerToken is
         string memory _uri
     ) public initializer {
         __ERC1155_init(_uri);
+        __ERC1155Supply_init();
         __AccessControl_init();
         __UUPSUpgradeable_init();
 
@@ -61,6 +66,7 @@ contract BaskPowerToken is
         _grantRole(UPGRADER_ROLE, _admin);
         _grantRole(MINTER_ROLE, _admin);
 
+        require(_complianceOracle != address(0), "BaskPowerToken: compliance oracle not set");
         complianceOracle = _complianceOracle;
     }
 
@@ -82,13 +88,15 @@ contract BaskPowerToken is
 
     // --- Mint ---
 
+    /// @param regulatoryProof Reserved for off-chain attestation payloads;
+    ///        on-chain gating happens in _update via the compliance oracle.
     function mintCapacity(
         address to,
         uint256 tokenId,
         uint256 amount,
         bytes calldata regulatoryProof
     ) external onlyRole(MINTER_ROLE) {
-        _verifyCompliance(to, tokenId, regulatoryProof);
+        regulatoryProof; // silence unused warning — kept for interface stability
         require(
             maxCapacity[tokenId] == 0 || totalMinted[tokenId] + amount <= maxCapacity[tokenId],
             "BaskPowerToken: exceeds site capacity"
@@ -126,17 +134,29 @@ contract BaskPowerToken is
 
     // --- Compliance ---
 
-    function _verifyCompliance(address, uint256, bytes calldata) internal view {
-        // In production: call complianceOracle to verify KYC + accreditation + lock-up status
-        // Stub: always passes. Replace with oracle call before mainnet.
-        require(complianceOracle != address(0), "BaskPowerToken: compliance oracle not set");
-    }
-
     function updateComplianceOracle(address newOracle)
         external onlyRole(DEFAULT_ADMIN_ROLE)
     {
+        require(newOracle != address(0), "BaskPowerToken: compliance oracle not set");
         emit ComplianceOracleUpdated(complianceOracle, newOracle);
         complianceOracle = newOracle;
+    }
+
+    /// @dev Every balance change — mint (from=0), burn (to=0), and transfer —
+    /// flows through here. The compliance oracle enforces KYC, accreditation,
+    /// Reg D lock-up, and sanctions for each tokenId in the batch.
+    function _update(
+        address from,
+        address to,
+        uint256[] memory ids,
+        uint256[] memory values
+    ) internal override(ERC1155Upgradeable, ERC1155SupplyUpgradeable) {
+        IBaskCompliance oracle = IBaskCompliance(complianceOracle);
+        for (uint256 i = 0; i < ids.length; i++) {
+            (bool allowed, ) = oracle.isTransferAllowed(from, to, ids[i]);
+            require(allowed, "BaskPowerToken: compliance check failed");
+        }
+        super._update(from, to, ids, values);
     }
 
     // --- ERC-165 ---

@@ -38,6 +38,7 @@ All significant decisions are recorded here using the MADR (Markdown Architectur
 | [[ADR-0019: Global Token Offering Structure|0019]] | Global Token Offering Structure | accepted | 2026-05-20 |
 | [[ADR-0020: Annual Fee Structure|0020]] | Annual Fee Structure | accepted | 2026-05-20 |
 | [[ADR-0021: First Site Selection — IND-001 Indianapolis|0021]] | First Site Selection — IND-001 Indianapolis | accepted | 2026-05-20 |
+| [[ADR-0022: Knowledge Vault — Obsidian Mindpalace|0022]] | Knowledge Vault — Obsidian Mindpalace | accepted | 2026-06-10 |
 
 ## How to Add a New ADR
 

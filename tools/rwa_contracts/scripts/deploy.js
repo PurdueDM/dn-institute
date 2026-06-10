@@ -19,7 +19,6 @@
  * Required env vars for non-local networks:
  *   DEPLOYER_PRIVATE_KEY  — EOA that pays gas
  *   GNOSIS_SAFE_ADDRESS   — 3-of-5 multisig (treasury proposer + executor)
- *   USDC_ADDRESS          — USDC token on target network
  *   POLYGONSCAN_API_KEY   — for contract verification
  */
 
@@ -28,12 +27,11 @@ const { ethers, upgrades } = require("hardhat");
 const TIMELOCK_DELAY = 48 * 60 * 60; // 48 hours in seconds
 const PLATFORM_FEE_BPS = 250;        // 2.5%
 const REVENUE_SHARE_PCT = 30;        // 30% to token holders
+const TOKEN_URI = "https://api.bask.energy/token/{id}.json";
 
-// Polygon mainnet USDC; Amoy testnet mock address overridden below
+// Polygon mainnet USDC; mock deployed automatically on test networks
 const USDC = {
   polygon_mainnet: "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
-  polygon_amoy:    "0x0000000000000000000000000000000000000000", // deploy mock in test
-  hardhat:         null, // deployed below
 };
 
 async function main() {
@@ -43,15 +41,14 @@ async function main() {
   console.log(`Deployer:     ${deployer.address}`);
   console.log(`Balance:      ${ethers.formatEther(await deployer.provider.getBalance(deployer.address))} POL\n`);
 
-  // ─── 0. USDC (mock on hardhat/amoy) ──────────────────────────────────────
+  // ─── 0. USDC (mock on test networks) ─────────────────────────────────────
   let usdcAddress = USDC[network];
-  if (!usdcAddress || usdcAddress === "0x0000000000000000000000000000000000000000") {
-    console.log("0. Deploying MockUSDC...");
+  if (!usdcAddress) {
+    console.log("0. Deploying MockUSDC (test network)...");
     const MockUSDC = await ethers.getContractFactory("MockERC20");
     const mockUsdc = await MockUSDC.deploy("USD Coin", "USDC", 6);
     await mockUsdc.waitForDeployment();
     usdcAddress = await mockUsdc.getAddress();
-    // Mint 10M USDC to deployer for testing
     await mockUsdc.mint(deployer.address, ethers.parseUnits("10000000", 6));
     console.log(`   MockUSDC: ${usdcAddress}`);
   }
@@ -91,7 +88,7 @@ async function main() {
   const PowerToken = await ethers.getContractFactory("BaskPowerToken");
   const powerToken = await upgrades.deployProxy(
     PowerToken,
-    [registryAddress, complianceAddress, deployer.address],
+    [deployer.address, complianceAddress, TOKEN_URI],
     { kind: "uups" }
   );
   await powerToken.waitForDeployment();
@@ -124,49 +121,46 @@ async function main() {
 
   // ─── 7. Wire roles ────────────────────────────────────────────────────────
   console.log("\n7. Wiring roles...");
-  const MINTER_ROLE   = await powerToken.MINTER_ROLE();
-  const SETTLER_ROLE  = await powerToken.SETTLER_ROLE();
   const UPGRADER_ROLE = await powerToken.UPGRADER_ROLE();
-  const DISTRIBUTOR_ROLE = await revenueShare.DISTRIBUTOR_ROLE();
-  const SETTLER_MARKETPLACE = await marketplace.SETTLER_ROLE();
 
-  await (await powerToken.grantRole(SETTLER_ROLE, marketplaceAddress)).wait();
-  console.log(`   Marketplace granted SETTLER_ROLE on PowerToken`);
+  await (await powerToken.grantRole(await powerToken.SETTLER_ROLE(), marketplaceAddress)).wait();
+  console.log("   Marketplace granted SETTLER_ROLE on PowerToken");
 
-  await (await powerToken.grantRole(UPGRADER_ROLE, treasuryAddress)).wait();
-  await (await registry.grantRole(UPGRADER_ROLE, treasuryAddress)).wait();
-  await (await compliance.grantRole(UPGRADER_ROLE, treasuryAddress)).wait();
-  await (await revenueShare.grantRole(UPGRADER_ROLE, treasuryAddress)).wait();
-  await (await marketplace.grantRole(UPGRADER_ROLE, treasuryAddress)).wait();
-  console.log(`   Treasury granted UPGRADER_ROLE on all contracts`);
+  for (const c of [powerToken, registry, compliance, revenueShare, marketplace]) {
+    await (await c.grantRole(UPGRADER_ROLE, treasuryAddress)).wait();
+  }
+  console.log("   Treasury granted UPGRADER_ROLE on all upgradeable contracts");
 
   // ─── 8. Register IND-001 ─────────────────────────────────────────────────
   console.log("\n8. Registering IND-001 (I-65 Exit 130, Whitestown IN)...");
-  await (await registry.registerSite({
-    siteId:          1,
-    name:            "Bask IND-001 — I-65 Exit 130",
-    physicalAddress: "I-65 Exit 130, Whitestown, IN 46075",
-    latitude:        39941000n, // × 1e6
-    longitude:       -86362000n,
-    status:          1, // OPTION (land under option)
-    registeredAt:    0n,
-  })).wait();
+  await (await registry.registerSite(
+    "Bask IND-001 — I-65 Exit 130",
+    "Whitestown, IN 46075, USA",
+    "39.941,-86.362"
+  )).wait();
+  const siteId = 1; // first registered site
+
+  // Tier configs: (tierId, tierType, maxCapacityKwh, chargerCount, chargerKw)
+  // Annual energy at 35% utilization, in kWh
+  const tierConfigs = [
+    { tierId: 0, tierType: 0, maxCapacityKwh: 4_599_000n, chargers: 3, kw: 500 },  // MCS
+    { tierId: 1, tierType: 1, maxCapacityKwh: 1_643_000n, chargers: 5, kw: 150 },  // Rapid DC
+    { tierId: 2, tierType: 2, maxCapacityKwh:   240_000n, chargers: 10, kw: 22 },  // Level 2
+    { tierId: 3, tierType: 3, maxCapacityKwh:   319_740n, chargers: 2, kw: 10 },   // DC racks
+  ];
 
   const vintageYear = new Date().getFullYear();
-  const tierConfigs = [
-    { tierId: 0, tierType: 0, maxCapacityKwh: 4599000n, issuedKwh: 0n, redeemedKwh: 0n, pricePerKwh: 5500n },
-    { tierId: 1, tierType: 1, maxCapacityKwh: 1643000n, issuedKwh: 0n, redeemedKwh: 0n, pricePerKwh: 4500n },
-    { tierId: 2, tierType: 2, maxCapacityKwh:  240000n, issuedKwh: 0n, redeemedKwh: 0n, pricePerKwh: 2800n },
-    { tierId: 3, tierType: 3, maxCapacityKwh:  319740n, issuedKwh: 0n, redeemedKwh: 0n, pricePerKwh: 8000n },
-  ];
   for (const tc of tierConfigs) {
-    await (await registry.configureTier(1, tc)).wait();
-    const tokenId = await powerToken.encodeTokenId(1, tc.tierId, vintageYear);
+    await (await registry.configureTier(
+      siteId, tc.tierId, tc.tierType, tc.maxCapacityKwh, tc.chargers, tc.kw
+    )).wait();
+    const tokenId = await powerToken.encodeTokenId(siteId, tc.tierId, vintageYear);
     await (await powerToken.setMaxCapacity(tokenId, tc.maxCapacityKwh)).wait();
   }
-  console.log(`   IND-001 registered with 4 tiers (MCS, Rapid DC, Level 2, Data Center)`);
+  await (await registry.updateSiteStatus(siteId, 1)).wait(); // Active
+  console.log("   IND-001 registered with 4 tiers (MCS, Rapid DC, Level 2, Data Center)");
 
-  // ─── 9. Print summary ────────────────────────────────────────────────────
+  // ─── 9. Summary ───────────────────────────────────────────────────────────
   const addresses = {
     BaskTreasury:     treasuryAddress,
     BaskRegistry:     registryAddress,
@@ -184,7 +178,6 @@ async function main() {
     console.log(`${name.padEnd(20)} ${addr}`);
   }
 
-  // Write addresses to file for subsequent scripts
   const fs = require("fs");
   fs.writeFileSync(
     "deployments.json",
@@ -193,13 +186,14 @@ async function main() {
   console.log("\nAddresses saved to deployments.json");
 
   console.log("\nPost-deployment checklist:");
-  console.log("  □ Transfer DEFAULT_ADMIN_ROLE to treasury (after Safe setup)");
-  console.log("  □ Renounce deployer admin role");
-  console.log("  □ Set up Gnosis Safe 3-of-5 at safe.global");
-  console.log("  □ KYC: grant COMPLIANCE_ADMIN to Parallel Markets keeper");
-  console.log("  □ Grant DISTRIBUTOR_ROLE on RevenueShare to Finance Agent wallet");
-  console.log("  □ Grant MINTER_ROLE on PowerToken to Bask Capital wallet");
-  console.log("  □ Submit for external security audit before mainnet");
+  console.log("  □ Set up Gnosis Safe 3-of-5 at safe.global; re-run with GNOSIS_SAFE_ADDRESS");
+  console.log("  □ KYC + accredit the treasury address in BaskCompliance (fee recipient)");
+  console.log("  □ Grant COMPLIANCE_ADMIN to the Parallel Markets keeper wallet");
+  console.log("  □ Grant DISTRIBUTOR_ROLE on RevenueShare to the Finance Agent wallet");
+  console.log("  □ Grant MINTER_ROLE on PowerToken to the Bask Capital wallet");
+  console.log("  □ Transfer DEFAULT_ADMIN_ROLE on all contracts to BaskTreasury");
+  console.log("  □ Renounce deployer roles");
+  console.log("  □ External security audit before mainnet");
   console.log("  □ Verify on Polygonscan: npx hardhat verify --network polygon_mainnet <address>");
 }
 

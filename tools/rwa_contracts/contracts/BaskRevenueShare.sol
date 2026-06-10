@@ -65,6 +65,7 @@ contract BaskRevenueShare is
         uint256 amount
     );
 
+    /// @custom:oz-upgrades-unsafe-allow constructor
     constructor() { _disableInitializers(); }
 
     function initialize(
@@ -101,8 +102,8 @@ contract BaskRevenueShare is
         uint256 grossRevenueUsdCents,
         uint256 distributionAmount
     ) external onlyRole(DISTRIBUTOR_ROLE) {
-        uint256 tokenId = powerToken.encodeTokenId(siteId, tierId, vintageYear);
-        uint256 totalSupply = IERC1155Supply(address(powerToken)).totalSupply(tokenId);
+        uint256 tokenId = powerToken.encodeTokenId(siteId, uint16(tierId), vintageYear);
+        uint256 totalSupply = powerToken.totalSupply(tokenId);
         require(totalSupply > 0, "BaskRevenueShare: no supply for token");
 
         uint256 epoch = currentEpoch;
@@ -125,7 +126,7 @@ contract BaskRevenueShare is
         require(!claimed[epoch][tokenId][msg.sender], "BaskRevenueShare: already claimed");
         require(epochDistributions[epoch][tokenId] > 0, "BaskRevenueShare: nothing to claim");
 
-        uint256 holderBalance = IERC1155(address(powerToken)).balanceOf(msg.sender, tokenId);
+        uint256 holderBalance = powerToken.balanceOf(msg.sender, tokenId);
         require(holderBalance > 0, "BaskRevenueShare: no balance");
 
         uint256 totalSupply = epochTotalSupply[epoch][tokenId];
@@ -151,7 +152,7 @@ contract BaskRevenueShare is
         if (claimed[epoch][tokenId][holder]) return 0;
         if (epochDistributions[epoch][tokenId] == 0) return 0;
 
-        uint256 holderBalance = IERC1155(address(powerToken)).balanceOf(holder, tokenId);
+        uint256 holderBalance = powerToken.balanceOf(holder, tokenId);
         if (holderBalance == 0) return 0;
 
         uint256 totalSupply = epochTotalSupply[epoch][tokenId];
@@ -173,7 +174,7 @@ contract BaskRevenueShare is
             uint256 tokenId = tokenIds[i];
             if (claimed[epoch][tokenId][msg.sender]) continue;
             if (epochDistributions[epoch][tokenId] == 0) continue;
-            uint256 holderBalance = IERC1155(address(powerToken)).balanceOf(msg.sender, tokenId);
+            uint256 holderBalance = powerToken.balanceOf(msg.sender, tokenId);
             if (holderBalance == 0) continue;
             uint256 share = (holderBalance * epochDistributions[epoch][tokenId]) / epochTotalSupply[epoch][tokenId];
             if (share == 0) continue;
@@ -190,13 +191,4 @@ contract BaskRevenueShare is
     }
 
     function _authorizeUpgrade(address newImpl) internal override onlyRole(UPGRADER_ROLE) {}
-}
-
-// Minimal interfaces
-interface IERC1155 {
-    function balanceOf(address account, uint256 id) external view returns (uint256);
-}
-
-interface IERC1155Supply {
-    function totalSupply(uint256 id) external view returns (uint256);
 }

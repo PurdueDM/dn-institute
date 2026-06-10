@@ -50,6 +50,7 @@ contract BaskCompliance is
     event InvestorSanctioned(address indexed investor, bool sanctioned);
     event FirstPurchaseRecorded(address indexed investor, uint256 timestamp);
 
+    /// @custom:oz-upgrades-unsafe-allow constructor
     constructor() { _disableInitializers(); }
 
     function initialize(address admin) public initializer {

@@ -6,9 +6,9 @@ import "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 import "@openzeppelin/contracts-upgradeable/access/AccessControlUpgradeable.sol";
 import "@openzeppelin/contracts-upgradeable/utils/ReentrancyGuardUpgradeable.sol";
 import "@openzeppelin/contracts-upgradeable/utils/PausableUpgradeable.sol";
+import "@openzeppelin/contracts-upgradeable/utils/cryptography/EIP712Upgradeable.sol";
 import "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
-import "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
-import "../interfaces/IBaskPowerToken.sol";
+import "./interfaces/IBaskPowerToken.sol";
 
 /**
  * @title BaskMarketplace
@@ -19,7 +19,9 @@ import "../interfaces/IBaskPowerToken.sol";
  * EIP-712 structured data. The settlement contract validates signatures and executes
  * the atomic token swap.
  *
- * Platform fee: 2.5% of notional trade value, collected in USDC, forwarded to treasury.
+ * Platform fee: 2.5% of the seller's leg, paid in capacity tokens to the treasury.
+ * The treasury address must be KYC-verified (and accredited for Reg D tiers) in
+ * BaskCompliance, since fee transfers pass through the token's compliance gate.
  */
 contract BaskMarketplace is
     Initializable,
@@ -27,7 +29,7 @@ contract BaskMarketplace is
     AccessControlUpgradeable,
     ReentrancyGuardUpgradeable,
     PausableUpgradeable,
-    EIP712
+    EIP712Upgradeable
 {
     using ECDSA for bytes32;
 
@@ -79,9 +81,8 @@ contract BaskMarketplace is
 
     event OrderCancelled(bytes32 indexed orderHash, address indexed canceller);
 
-    constructor() EIP712("BaskMarketplace", "1") {
-        _disableInitializers();
-    }
+    /// @custom:oz-upgrades-unsafe-allow constructor
+    constructor() { _disableInitializers(); }
 
     function initialize(
         address _powerToken,
@@ -93,6 +94,7 @@ contract BaskMarketplace is
         __AccessControl_init();
         __ReentrancyGuard_init();
         __Pausable_init();
+        __EIP712_init("BaskMarketplace", "1");
 
         powerToken = IBaskPowerToken(_powerToken);
         treasury = _treasury;
@@ -105,6 +107,7 @@ contract BaskMarketplace is
 
     /**
      * @notice Settle a matched order. Both seller and buyer must have signed the Order struct.
+     * Requires both parties to have called setApprovalForAll(marketplace, true) on the token.
      * @param order The matched order
      * @param sellerSig EIP-712 signature from the seller
      * @param buyerSig EIP-712 signature from the buyer
@@ -120,11 +123,7 @@ contract BaskMarketplace is
         bytes32 orderHash = _hashOrder(order);
         require(!filledOrders[orderHash], "BaskMarketplace: already filled");
 
-        // Verify both signatures
-        address recoveredSeller = orderHash.recover(sellerSig);
-        address recoveredBuyer = orderHash.recover(buyerSig);
-        require(recoveredSeller == order.seller, "BaskMarketplace: invalid seller sig");
-        require(recoveredBuyer == order.buyer, "BaskMarketplace: invalid buyer sig");
+        _verifySignatures(order, orderHash, sellerSig, buyerSig);
 
         // Check nonces match
         require(order.nonce == nonces[order.seller], "BaskMarketplace: invalid nonce");
@@ -132,30 +131,39 @@ contract BaskMarketplace is
 
         filledOrders[orderHash] = true;
 
-        // Apply decay to from/to amounts
-        uint256 decayedFromAmount = _applyDecay(order.fromTokenId, order.fromAmount);
-        uint256 decayedToAmount = _applyDecay(order.toTokenId, order.toAmount);
+        _executeSwap(order, orderHash);
+    }
 
-        // Execute atomic swap: seller transfers fromToken → buyer; buyer transfers toToken → seller
-        // Platform fee deducted from seller's transfer (fromAmount includes fee allocation)
+    function _verifySignatures(
+        Order calldata order,
+        bytes32 orderHash,
+        bytes calldata sellerSig,
+        bytes calldata buyerSig
+    ) internal pure {
+        require(orderHash.recover(sellerSig) == order.seller, "BaskMarketplace: invalid seller sig");
+        require(orderHash.recover(buyerSig) == order.buyer, "BaskMarketplace: invalid buyer sig");
+    }
+
+    /// @dev Atomic two-leg swap with decay and platform fee, then emit.
+    /// Platform fee is deducted from the seller's leg in capacity tokens.
+    function _executeSwap(Order calldata order, bytes32 orderHash) internal {
+        uint256 decayedFromAmount = _applyDecay(order.fromTokenId, order.fromAmount);
+        uint256 decayedToAmount = order.toTokenId != 0
+            ? _applyDecay(order.toTokenId, order.toAmount)
+            : 0;
+
         uint256 feeAmount = (decayedFromAmount * order.platformFeeBps) / BPS_BASE;
         uint256 sellerNetAmount = decayedFromAmount - feeAmount;
 
-        // Transfer seller's tokens: net to buyer, fee to treasury
-        IERC1155(address(powerToken)).safeTransferFrom(
-            order.seller, order.buyer, order.fromTokenId, sellerNetAmount, ""
-        );
+        // Seller's leg: net to buyer, fee to treasury
+        powerToken.safeTransferFrom(order.seller, order.buyer, order.fromTokenId, sellerNetAmount, "");
         if (feeAmount > 0) {
-            IERC1155(address(powerToken)).safeTransferFrom(
-                order.seller, treasury, order.fromTokenId, feeAmount, ""
-            );
+            powerToken.safeTransferFrom(order.seller, treasury, order.fromTokenId, feeAmount, "");
         }
 
-        // Transfer buyer's tokens to seller (if token-for-token swap)
+        // Buyer's leg (token-for-token swaps only)
         if (order.toTokenId != 0 && decayedToAmount > 0) {
-            IERC1155(address(powerToken)).safeTransferFrom(
-                order.buyer, order.seller, order.toTokenId, decayedToAmount, ""
-            );
+            powerToken.safeTransferFrom(order.buyer, order.seller, order.toTokenId, decayedToAmount, "");
         }
 
         emit OrderFilled(
@@ -229,9 +237,4 @@ contract BaskMarketplace is
     function unpause() external onlyRole(DEFAULT_ADMIN_ROLE) { _unpause(); }
 
     function _authorizeUpgrade(address newImpl) internal override onlyRole(UPGRADER_ROLE) {}
-}
-
-// Minimal IERC1155 interface for safeTransferFrom
-interface IERC1155 {
-    function safeTransferFrom(address from, address to, uint256 id, uint256 amount, bytes calldata data) external;
 }

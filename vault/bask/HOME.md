@@ -45,6 +45,7 @@ aliases: [HOME, Bask Home]
 | 0019 | [[ADR-0019: Global Token Offering Structure\|Global Token Offering Structure]] | `accepted` |
 | 0020 | [[ADR-0020: Annual Fee Structure\|Annual Fee Structure]] | `accepted` |
 | 0021 | [[ADR-0021: First Site Selection — IND-001 Indianapolis\|First Site Selection — IND-001 Indianapolis]] | `accepted` |
+| 0022 | [[ADR-0022: Knowledge Vault — Obsidian Mindpalace\|Knowledge Vault — Obsidian Mindpalace]] | `accepted` |
 
 ---
 

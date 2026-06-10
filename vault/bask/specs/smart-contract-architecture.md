@@ -65,44 +65,42 @@ IND-001 (siteId=1), Data Center tier (tierId=3), vintage 2026:
 
 ## BaskPowerToken.sol
 
-The core token contract. Controls minting (issuance at pre-sale), redemption (using capacity at the site), and compliance enforcement.
+The core token contract (ERC-1155 + ERC-1155Supply, UUPS upgradeable). Controls minting (issuance at pre-sale), redemption (using capacity at the site), and compliance enforcement. Every balance change — mint, burn, and transfer — passes through the `BaskCompliance.isTransferAllowed` gate inside the token's `_update` hook, enforcing KYC, Reg D accreditation, the 12-month lock-up, and sanctions screening on-chain.
 
 ```solidity
-interface IBaskPowerToken {
-    // Mint new capacity tokens for a site/tier — only MINTER_ROLE (Bask Capital)
+interface IBaskPowerToken is IERC1155 {
+    // Mint new capacity tokens — only MINTER_ROLE (Bask Capital).
+    // tokenId encodes (siteId, tierId, vintageYear); see encodeTokenId.
     function mintCapacity(
         address to,
-        uint256 siteId,
-        uint8 tierId,
-        uint16 vintageYear,
-        uint256 amount,     // amount in kWh
-        bytes calldata data
+        uint256 tokenId,
+        uint256 amount,              // amount in kWh
+        bytes calldata regulatoryProof
     ) external;
 
-    // Burn tokens to redeem capacity at the designated site
+    // Burn tokens to redeem capacity at the designated site.
+    // sessionId ties the burn to the off-chain charging session (SCADA).
     function redeemAtSite(
-        uint256 siteId,
-        uint8 tierId,
-        uint16 vintageYear,
-        uint256 amount
+        uint256 tokenId,
+        uint256 amount,
+        bytes32 sessionId
     ) external;
 
-    // Cross-site transfer via flex-point mechanism
-    function transferBetweenTiers(
-        uint256 fromSiteId, uint8 fromTierId, uint16 fromVintage,
-        uint256 toSiteId,   uint8 toTierId,   uint16 toVintage,
-        uint256 amount
-    ) external;
+    // Remaining mintable capacity (site max − already minted)
+    function capacityRemaining(uint256 tokenId) external view returns (uint256);
 
-    // Check remaining undeemed capacity for a holder
-    function capacityRemaining(address holder, uint256 tokenId)
-        external view returns (uint256);
+    // Circulating supply (minted − burned) — used by BaskRevenueShare
+    function totalSupply(uint256 tokenId) external view returns (uint256);
 
-    // Decode a tokenId into its components
+    function encodeTokenId(uint32 siteId, uint16 tierId, uint16 vintageYear)
+        external pure returns (uint256 tokenId);
+
     function decodeTokenId(uint256 tokenId)
-        external pure returns (uint32 siteId, uint8 tierId, uint16 vintageYear);
+        external pure returns (uint32 siteId, uint16 tierId, uint16 vintageYear);
 }
 ```
+
+**Cross-site / cross-tier trades** ("flex-point" swaps) are executed as atomic two-leg transfers through `BaskMarketplace.settleOrder` — exchange rates live in the marketplace's order flow, not in the token. There is no single-call `transferBetweenTiers`; the marketplace swap *is* the tier transfer.
 
 **Access control roles:**
 - `MINTER_ROLE`: Bask Capital LLC wallet — issues tokens at pre-sale
